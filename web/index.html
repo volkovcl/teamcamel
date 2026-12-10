@@ -26,14 +26,46 @@
   .name { font-weight: 500; }
   .status { font-weight: 300; }
 
+  /* The top line (gear, search, legend) stays at the top of the window while the page scrolls. */
   .bar {
     display: flex; flex-wrap: wrap; gap: 4px 18px; justify-content: flex-end; align-items: center;
-    font-size: 14px; font-weight: 300; color: var(--muted); margin-bottom: 18px; padding-right: 14px;
+    font-size: 14px; font-weight: 300; color: var(--muted); margin-bottom: 18px; padding: 6px 14px 6px 0;
+    position: sticky; top: 0; z-index: 4; background: var(--bg); border-bottom: 1px solid var(--rule);
   }
   .bar .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; justify-content: flex-end; }
   .bar .attn { color: var(--attn); }
   .bar .work { color: var(--work); }
-  .bar .err { color: var(--attn); font-weight: 500; margin-right: auto; }
+  .bar .err { color: var(--attn); font-weight: 500; }
+
+  /* Search: any session on any computer, at any age, by words of its name or its workspace. */
+  .search { position: relative; margin-right: auto; display: flex; align-items: center; }
+  .search input { font: inherit; font-size: 15px; font-weight: 400; width: min(340px, 52vw); box-sizing: border-box;
+                  padding: 5px 28px 5px 10px; border: 1px solid var(--rule); border-radius: 6px; background: #fff;
+                  color: #15180E; }
+  .search input::placeholder { color: #8A917E; font-weight: 300; }
+  .search input:focus { outline: 2px solid var(--muted); outline-offset: 0; }
+  .search .clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); font: inherit; font-size: 18px;
+                   line-height: 1; background: none; border: 0; padding: 0 4px; color: #8A917E; cursor: pointer; }
+  .search .clear:hover, .search .clear:focus-visible { color: #15180E; }
+  .results { position: absolute; top: calc(100% + 4px); left: 0; z-index: 12; width: min(600px, calc(100vw - 40px));
+             max-height: 62vh; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; background: #fff;
+             color: #15180E; border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.14); }
+  .results li { padding: 6px 12px; cursor: pointer; }
+  .results li.on { background: #E9EFD5; }
+  .results .t { display: block; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+  .results .w { display: block; font-size: 13px; font-weight: 300; color: #586050; overflow-wrap: anywhere; }
+  .results .w .pc { font-weight: 400; color: #4A5240; }
+  .results mark { background: #FAD9A0; color: inherit; border-radius: 2px; padding: 0 1px; }
+  .results li.note { cursor: default; font-size: 13px; font-weight: 300; color: #586050; }
+  .results li.group { padding: 8px 12px 2px; font-size: 12px; font-weight: 500; letter-spacing: .03em;
+                      text-transform: uppercase; color: #6B7360; border-top: 1px solid var(--rule); }
+  .results li.group:first-child { border-top: 0; }
+  .results .c { display: block; font-size: 13px; font-weight: 400; color: #3E4535; overflow-wrap: anywhere; margin-top: 1px; }
+  .results .c .who { font-weight: 500; }
+  /* The session picked from the search: outlined, and lit up for a moment when the page gets there. */
+  .s.found { outline: 2px solid var(--work); outline-offset: 5px; border-radius: 3px; }
+  .s.found.flash { background: rgba(250, 199, 117, .5); }
+  .s.found { transition: background 1.2s; }
 
   /* One column per computer, side by side; more than fit scroll sideways. */
   .nodes {
@@ -50,7 +82,7 @@
   .arrow svg { display: block; width: 14px; height: 14px; fill: currentColor; }
   .arrow.work { color: var(--work); }
   .arrow.attn { color: var(--attn); }
-  .arrow.up { top: 70px; }
+  .arrow.up { top: 70px; }       /* moved below the top line by the script */
   .arrow.down { bottom: 46px; }
   .arrow.left { left: 62px; }
   .arrow.right { right: 4px; }
@@ -128,7 +160,7 @@
           box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
 
   /* The gear and the settings panel. */
-  .gear { font: inherit; font-size: 35px; line-height: 1; background: none; border: 0; padding: 0 4px; margin-right: auto;
+  .gear { font: inherit; font-size: 35px; line-height: 1; background: none; border: 0; padding: 0 4px;
           color: var(--muted); cursor: pointer; }
   .gear:hover, .gear:focus-visible { color: var(--ink); }
   .gear:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -173,7 +205,7 @@
 </style>
 </head>
 <body>
-<div class="bar" id="bar"></div>
+<div class="bar" id="bar"><span id="barGear"></span><div class="search" id="search"></div><span id="barRest" style="display: contents"></span></div>
 <aside class="panel" id="settings" hidden aria-label="Settings"></aside>
 <div class="hint" id="hint" hidden role="tooltip"></div>
 <main class="nodes" id="nodes"></main>
@@ -240,6 +272,7 @@ function statusText(s, now) {
 function sessionEl(s, p, now) {
   const local = p.local;
   const box = el('div', 's ' + s.state + (s.attention ? ' attention' : '') + (quiet(s) ? ' quiet' : ''));
+  box.dataset.key = p.node.node + '/' + s.id;
   let name;
   const app = s.app === 'codex' ? 'Codex' : 'Claude';
   if (local && s.link) {
@@ -400,7 +433,14 @@ function wsEl(p, ws, now) {
     else if (!completedShown) { shown.push(s); completedShown = true; }
     else rest.push(s);
   }
-  for (const s of shown) box.append(sessionEl(s, p, now));
+  // The session picked from the search: shown under its workspace even if it would be folded away.
+  const found = rest.findIndex(s => p.node.node + '/' + s.id === revealed);
+  if (found >= 0) shown.push(...rest.splice(found, 1));
+  for (const s of shown) {
+    const n = sessionEl(s, p, now);
+    if (p.node.node + '/' + s.id === revealed) n.classList.add('found');
+    box.append(n);
+  }
   if (rest.length) {
     const key = p.node.node + '/' + ws.name;
     const more = el('button', 'more', '. . .');
@@ -857,7 +897,12 @@ function buildPanel() {
   panel.append(el('div'), all);
 }
 
-function openPanel() { buildPanel(); document.getElementById('settings').hidden = false; }
+function openPanel() {
+  buildPanel();
+  const panel = document.getElementById('settings');
+  panel.style.top = Math.max(0, document.getElementById('bar').getBoundingClientRect().bottom) + 6 + 'px';
+  panel.hidden = false;
+}
 function closePanel() { document.getElementById('settings').hidden = true; }
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
@@ -868,19 +913,22 @@ document.addEventListener('click', e => {
 });
 
 function render() {
-  const bar = document.getElementById('bar'), main = document.getElementById('nodes');
+  const main = document.getElementById('nodes');
+  const gearSlot = document.getElementById('barGear'), rest = document.getElementById('barRest');
   const s = settings();
   if (data) view = s;          // first, so that everything below is drawn with the settings in force
-  bar.replaceChildren();
+  // The search box is not redrawn: what is typed in it, and where the cursor is, stay.
+  gearSlot.replaceChildren(); rest.replaceChildren();
+  makeSearch();
   const gear = el('button', 'gear', '⚙');
   gear.type = 'button'; tip(gear, 'Settings'); gear.setAttribute('aria-label', 'Settings');
   gear.addEventListener('click', () => document.getElementById('settings').hidden ? openPanel() : closePanel());
-  bar.append(gear);
-  if (failed) bar.append(el('span', 'err', 'TeamCamel collector is not answering on this computer'));
+  gearSlot.append(gear);
+  if (failed) rest.append(el('span', 'err', 'TeamCamel collector is not answering on this computer'));
   const legend = tip(el('span', 'legend'), 'Legend: the colors of the statuses');
   legend.append(el('span', 'attn', 'awaits input / interrupted / may be stuck'), el('span', 'work', 'working'),
                 el('span', '', 'completed'));
-  bar.append(legend);
+  rest.append(legend);
   applyColors(s.colors);
   if (!data) return;
   try { localStorage.setItem(LAST, JSON.stringify(s)); } catch (e) {}
@@ -892,6 +940,9 @@ function render() {
   const all = nodes.flatMap(node => node.sessions);
   bothApps = all.some(x => x.app === 'codex') && all.some(x => x.app !== 'codex');
   const ps = nodes.map(node => prep(node, now));
+  searchable = ps.flatMap(p => p.wss.flatMap(ws => ws.sessions.map(x => ({ key: p.node.node + '/' + x.id, p, ws, s: x }))));
+  searchIndex = new Map(searchable.map(h => [h.key, h]));
+  searchNodes = new Set(ps.map(p => p.node.node));
   const total = ps.reduce((n, p) => n + (p.stale ? 0 : p.attention), 0);
   // One column per computer, in the chosen order (this one first, unless chosen otherwise).
   const cols = ps.map(p => nodeColumn(p, now));
@@ -939,16 +990,22 @@ function goTo(t) {
   if (c.left < box.left || c.right > box.right)
     main.scrollTo({ left: main.scrollLeft + c.left - box.left, behavior: 'smooth' });
   const r = t.getBoundingClientRect();
-  const top = GOTO_ROOM, bottom = window.innerHeight - document.querySelector('.foot').getBoundingClientRect().height - GOTO_ROOM;
+  const top = barBottom() + GOTO_ROOM, bottom = window.innerHeight - document.querySelector('.foot').getBoundingClientRect().height - GOTO_ROOM;
   const dy = r.top < top || r.height > bottom - top ? r.top - top : r.bottom > bottom ? r.bottom - bottom : 0;
   if (dy) window.scrollTo({ top: window.scrollY + dy, behavior: 'smooth' });
 }
 
 // For each direction and kind, the nearest session out of view, or none; up and down per column.
+// Where the top line ends: what scrolls up behind it is out of view.
+function barBottom() {
+  const bar = document.getElementById('bar');
+  return bar && !bar.hidden ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+}
+
 function updateArrows() {
   const main = document.getElementById('nodes');
   if (!main || !Object.keys(arrows).length) return;
-  const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+  const vw = document.documentElement.clientWidth, vh = window.innerHeight, ceiling = barBottom();
   const footer = document.querySelector('.foot').getBoundingClientRect().height;
   const box = main.getBoundingClientRect();
   const left = Math.max(box.left, 0), right = Math.min(box.right, vw);
@@ -965,7 +1022,7 @@ function updateArrows() {
       let dir = null, gap = 0;
       if (cx < left) { dir = 'left'; gap = left - cx; }
       else if (cx > right) { dir = 'right'; gap = cx - right; }
-      else if (cy < 0) { dir = 'up'; gap = -cy; }
+      else if (cy < ceiling) { dir = 'up'; gap = ceiling - cy; }
       else if (cy > vh - footer) { dir = 'down'; gap = cy - (vh - footer); }
       if (!dir) continue;
       const col = x.closest('section.node');
@@ -982,6 +1039,7 @@ function updateArrows() {
       // Just left of its column (the first column's are in the page's left margin), blue then red.
       const c = v.col.getBoundingClientRect();
       b.style.left = Math.max(3, Math.max(c.left, left) - 36) + (v.kind === 'attn' ? 15 : 0) + 'px';
+      if (v.dir === 'up') b.style.top = ceiling + 8 + 'px';
     }
     // Which computer's column the nearest one is in, when there is more than one.
     const where = x && cols.length > 1 ? v.col.dataset.node : '';
@@ -1207,6 +1265,333 @@ function guide() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !isUp) check(); });
   check();
 }
+
+// ---- Search ----------------------------------------------------------------------------------
+// Finds any session the page has, on any computer and of any age, folded away or not, by words or
+// parts of words of its name, its workspace's, or its chat (what you wrote and Claude's answers).
+// Words are split at spaces, commas, semicolons and the like; words in quotes stay together as one
+// phrase. Capitals do not matter, and a session must have every word. Names are matched here at
+// once; the chats are searched by TeamCamel on each computer, the others through the shared folder.
+// Picking one shows it under its workspace and brings the page to it.
+
+let searchable = [];      // { key, p, ws, s } for every session the page draws, folded away or not
+let searchIndex = new Map(), searchNodes = new Set();
+let pointerAt = '';       // where the mouse was last over the list
+let revealed = null;      // the key of the session picked from the search: shown even if folded away
+let hits = [], hitOn = -1;
+const SEARCH_LIST_MAX = 100;
+
+function searchTerms(text) {
+  const out = [], re = /["“”]([^"“”]*)["“”]?|[^\s,;|"“”]+/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const t = (m[1] !== undefined ? m[1] : m[0]).replace(/\s+/g, ' ').trim().toLowerCase();
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+const squash = text => String(text || '').replace(/\s+/g, ' ');
+
+// Close spellings: a word one letter off (four-letter words) or two (five letters on), starting
+// with the same letter, is found too, so "Kathrine" or "Katrine" finds "Katherine". Not for phrases, numbers,
+// or words of three letters or fewer. TeamCamel uses the same rules for the chats.
+const WORD_RE = /[\p{L}\p{N}_]+/gu;
+
+function typoDistance(a, b, most) {
+  if (Math.abs(a.length - b.length) > most) return most + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let low = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] !== b[j - 1] ? 1 : 0));
+      cur.push(v);
+      low = Math.min(low, v);
+    }
+    if (low > most) return most + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function typosAllowed(term) {
+  if (/\s|\d/.test(term) || term.length < 4 || term.replace(WORD_RE, '') !== '') return 0;
+  return term.length === 4 ? 1 : 2;
+}
+
+// How well a search word fits a text: 0 a whole word, 1 the start of a word, 2 inside a word,
+// 10 + letters off for a close spelling; null for no fit. `word` is the close spelling found.
+function termFit(term, low, words) {
+  if (low.includes(term)) {
+    if (/\s/.test(term)) {
+      const esc = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return { q: new RegExp('(?<![\\p{L}\\p{N}_])' + esc + '(?![\\p{L}\\p{N}_])', 'u').test(low) ? 0 : 1 };
+    }
+    if (words.has(term)) return { q: 0 };
+    return { q: [...words].some(w => w.startsWith(term)) ? 1 : 2 };
+  }
+  const most = typosAllowed(term);
+  let best = null;
+  if (most) for (const w of words) {
+    if (w[0] !== term[0] || w.length < term.length - most) continue;
+    const whole = typoDistance(term, w, most), start = typoDistance(term, w.slice(0, term.length), most);
+    const d = whole <= most ? whole : start + 0.5;     // only its start is close: a little further
+    if (d <= most + 0.5 && (!best || d < best.q - 10)) best = { q: 10 + d, word: w };
+  }
+  return best;
+}
+
+// The sessions whose name and workspace's name have every word, exactly or as a close spelling.
+function findSessions(terms) {
+  if (!terms.length) return [];
+  const out = [];
+  for (const h of searchable) {
+    const low = (squash(h.s.title) + '\n' + squash(h.ws.name)).toLowerCase();
+    const words = new Set(low.match(WORD_RE) || []);
+    const fits = terms.map(t => termFit(t, low, words));
+    if (fits.some(f => !f)) continue;
+    out.push({ h, exact: fits.every(f => f.q < 10), score: fits.reduce((s, f) => s + f.q, 0),
+               words: fits.filter(f => f.word).map(f => f.word) });
+  }
+  return out;
+}
+
+// The text with every occurrence of the search words marked.
+function marked(text, terms) {
+  const low = text.toLowerCase(), on = new Array(text.length).fill(false);
+  for (const t of terms) for (let i = low.indexOf(t); i >= 0; i = low.indexOf(t, i + 1)) on.fill(true, i, i + t.length);
+  const frag = document.createDocumentFragment();
+  let i = 0;
+  while (i < text.length) {
+    let j = i;
+    while (j < text.length && on[j] === on[i]) j++;
+    const part = text.slice(i, j);
+    frag.append(on[i] ? el('mark', '', part) : document.createTextNode(part));
+    i = j;
+  }
+  return frag;
+}
+
+function makeSearch() {
+  const box = document.getElementById('search');
+  if (box.firstChild) return;
+  const input = el('input');
+  input.type = 'text'; input.id = 'find'; input.autocomplete = 'off'; input.spellcheck = false;
+  input.placeholder = 'Search sessions and chats: words, parts of words, "a phrase"';
+  input.setAttribute('aria-label', 'Search sessions by name, workspace or what was said in the chat');
+  input.setAttribute('role', 'combobox'); input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', 'results');
+  const clear = el('button', 'clear', '×');
+  clear.type = 'button'; clear.hidden = true; clear.setAttribute('aria-label', 'Clear the search');
+  const list = el('ul', 'results');
+  list.id = 'results'; list.hidden = true; list.setAttribute('role', 'listbox');
+  box.append(input, clear, list);
+  tip(input, 'Any session on any computer, of any age: words or parts of words of its name, its workspace, ' +
+             'or what you or Claude wrote in it. Capitals do not matter; words in quotes are one phrase. ' +
+             'Ctrl+F or ⌘F, or /, comes here.');
+
+  input.addEventListener('input', () => { clear.hidden = !input.value; showHits(); });
+  input.addEventListener('focus', () => { if (input.value) showHits(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) showHits();
+      if (!hits.length) return;
+      hitOn = (hitOn + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
+      markHit();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (hits.length) pick(hits[Math.max(0, hitOn)]);
+    } else if (e.key === 'Escape') {
+      if (!list.hidden) closeHits();
+      else clearSearch();
+    }
+  });
+  clear.addEventListener('click', () => { clearSearch(); input.focus(); });
+  document.addEventListener('mousedown', e => { if (!box.contains(e.target)) closeHits(); });
+}
+
+// The chat search for the words now in the box: asked for once typing pauses, then followed.
+// A computer that has not answered yet may still: the page keeps asking for five minutes.
+const CHAT_FINAL = ['done', 'too old'], CHAT_FOLLOW_MS = 5 * 60000;
+let chat = { key: '', id: null, nodes: {}, timer: null, poll: null, failed: false };
+
+function scheduleChat(terms) {
+  const key = JSON.stringify(terms);
+  if (key === chat.key) return;
+  clearTimeout(chat.timer); clearTimeout(chat.poll);
+  chat = { key, id: null, nodes: {}, timer: null, poll: null, failed: false, at: Date.now() };
+  if (!terms.length || !data || !data.chatSearch) return;
+  const job = chat;
+  job.timer = setTimeout(() => askChat(job, { terms }), 600);
+}
+
+async function askChat(job, body) {
+  if (job !== chat) return;
+  try {
+    const r = await fetch('/api/chatsearch', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-TeamCamel': '1' },
+                                               body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(r.status);
+    const st = await r.json();
+    if (job !== chat) return;
+    job.id = st.id; job.nodes = st.nodes || {};
+  } catch (e) {
+    if (job !== chat) return;
+    job.failed = true;
+  }
+  if (!document.getElementById('results').hidden) showHits(false);
+  const busy = !job.failed && Object.values(job.nodes).some(n => !CHAT_FINAL.includes(n.state));
+  if (busy && job.id && Date.now() - job.at < CHAT_FOLLOW_MS) job.poll = setTimeout(() => askChat(job, { id: job.id }), 1500);
+}
+
+function chatBusy() {
+  return Boolean(chat.key) && !chat.failed && (!chat.id || Object.values(chat.nodes).some(n => !CHAT_FINAL.includes(n.state)));
+}
+
+// How the search of the chats goes, computer by computer.
+function chatNote() {
+  if (!chat.key || !data || !data.chatSearch) return '';
+  if (chat.failed) return 'The chats could not be searched just now.';
+  if (!chat.id) return 'Searching the chats…';
+  const parts = [], done = [];
+  for (const [n, st] of Object.entries(chat.nodes)) {
+    if (!searchNodes.has(n)) continue;          // a computer the settings hide
+    const pct = st.progress && st.progress[1] ? ' (' + Math.round(100 * st.progress[0] / st.progress[1]) + '%)' : '';
+    if (st.state === 'done') {
+      done.push(n);
+      if (st.total > (st.results || []).length)
+        parts.push(n + ': the newest ' + st.results.length + ' of ' + st.total + ' chats with these words are listed');
+    } else if (st.state === 'reading') parts.push(n + ': reading its chats for the first time' + pct + '…');
+    else if (st.state === 'no answer') parts.push(n + ' has not answered: its chats are not searched' +
+                                                   (Date.now() - chat.at < CHAT_FOLLOW_MS ? ' (an answer may still come)' : ''));
+    else if (st.state === 'too old') parts.push(n + ' runs an older TeamCamel: its chats are not searched');
+    else parts.push('waiting for ' + n + '’s chats (asked through the shared folder, often a minute)…');
+  }
+  if (done.length) parts.unshift('Chats searched on ' + done.join(', ') + '.');
+  return parts.join('  ·  ');
+}
+
+// fresh: the words changed (start a new chat search, first match chosen); otherwise an answer came
+// in from a computer, and the match chosen stays chosen.
+function showHits(fresh = true) {
+  const input = document.getElementById('find'), list = document.getElementById('results');
+  const terms = searchTerms(input.value), now = Date.now();
+  if (fresh) scheduleChat(terms);
+  const keep = !fresh && hits[hitOn] ? hits[hitOn].key : null;
+  list.replaceChildren();
+  if (!terms.length) { hits = []; hitOn = -1; return closeHits(); }
+  const found = new Map(findSessions(terms).map(n => [n.h.key, { h: n.h, name: n }]));
+  if (chat.key === JSON.stringify(terms)) {
+    for (const [n, st] of Object.entries(chat.nodes)) for (const r of st.results || []) {
+      const h = searchIndex.get(n + '/' + r.id);
+      if (!h) continue;                         // hidden by the settings
+      const x = found.get(h.key) || { h };
+      x.chat = r;
+      found.set(h.key, x);
+    }
+  }
+  // Matches in session or workspace names first: this computer's, then each other computer's.
+  // Then the matches in the chats, every computer's together. In each group the closest fit first
+  // (exact before a close spelling, a whole word before part of one, one letter off before two),
+  // then the newest.
+  const here = data && data.self;
+  for (const x of found.values()) {
+    const pc = x.h.p.node.node;
+    x.group = !x.name ? 'In the chats, on every computer'
+            : pc === here ? 'In names, on ' + pc + ' (this computer)' : 'In names, on ' + pc;
+    x.rank = !x.name ? 2 : pc === here ? 0 : 1;
+    x.score = x.name ? x.name.score : x.chat.score;
+    x.marks = [...terms, ...(x.name ? x.name.words : []), ...(x.chat ? x.chat.words || [] : [])];
+  }
+  const all = [...found.values()].sort((a, b) => a.rank - b.rank
+    || (a.rank === 1 ? a.h.p.node.node.localeCompare(b.h.p.node.node) : 0)
+    || a.score - b.score || (b.h.s.since || 0) - (a.h.s.since || 0));
+  const shown = all.slice(0, SEARCH_LIST_MAX);
+  hits = shown.map(x => x.h);
+  hitOn = !hits.length ? -1 : keep ? Math.max(0, hits.findIndex(h => h.key === keep)) : 0;
+  if (!shown.length) list.append(el('li', 'note', chatBusy() ? 'No session name matches; looking in the chats…' : 'No session matches.'));
+  shown.forEach((x, i) => {
+    if (!i || x.group !== shown[i - 1].group) list.append(el('li', 'note group', x.group));
+    const h = x.h, li = el('li');
+    li.setAttribute('role', 'option');
+    const t = el('span', 't'); t.append(marked(squash(h.s.title), x.marks));
+    const w = el('span', 'w');
+    w.append('ws ', marked(squash(h.ws.name), x.marks), ' · ', el('span', 'pc', 'on ' + h.p.node.node),
+             ' · ' + statusText(h.s, now));
+    li.append(t, w);
+    if (x.chat) {
+      const c = el('span', 'c');
+      c.append(el('span', 'who', (x.chat.who === 'you' ? 'You' : 'Claude') + ': '), marked(x.chat.snippet, x.marks));
+      if (x.chat.places > 1) c.append('  · ' + x.chat.places + ' places in the chat');
+      li.append(c);
+    }
+    li.addEventListener('mousemove', e => {
+      // Only a real move of the mouse: when the list scrolls or is redrawn under a still pointer,
+      // the browser reports a move too, and that must not take the choice made with the arrow keys.
+      const at = e.screenX + ',' + e.screenY;
+      if (at === pointerAt) return;
+      pointerAt = at;
+      if (hitOn !== i) { hitOn = i; markHit(false); }
+    });
+    li.addEventListener('mousedown', e => { e.preventDefault(); pick(h); });
+    list.append(li);
+  });
+  if (all.length > shown.length) list.append(el('li', 'note', 'The first ' + shown.length + ' of ' + all.length + ' shown: add a word to narrow it down.'));
+  const note = chatNote();
+  if (note) list.append(el('li', 'note', note));
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  markHit(fresh);
+}
+
+function markHit(scroll = true) {
+  const items = document.querySelectorAll('#results li:not(.note)');
+  items.forEach((li, i) => { li.classList.toggle('on', i === hitOn); li.setAttribute('aria-selected', String(i === hitOn)); });
+  if (scroll && items[hitOn]) items[hitOn].scrollIntoView({ block: 'nearest' });
+}
+
+function closeHits() {
+  const list = document.getElementById('results'), input = document.getElementById('find');
+  if (!list) return;
+  list.hidden = true;
+  input.setAttribute('aria-expanded', 'false');
+}
+
+function clearSearch() {
+  const input = document.getElementById('find');
+  input.value = '';
+  document.querySelector('#search .clear').hidden = true;
+  scheduleChat([]);
+  closeHits();
+  if (revealed) { revealed = null; render(); }
+}
+
+// Show the session under its workspace and bring the page to it.
+function pick(h) {
+  revealed = h.key;
+  closeHits();
+  document.getElementById('find').blur();
+  render();
+  const node = [...document.querySelectorAll('#nodes .s')].find(x => x.dataset.key === h.key);
+  if (!node) return;
+  goTo(node);
+  node.classList.add('flash');
+  setTimeout(() => node.classList.remove('flash'), 1800);
+}
+
+// Ctrl+F or Cmd+F, or /, goes to the search box; pressed again there, the browser's own find opens.
+document.addEventListener('keydown', e => {
+  const input = document.getElementById('find');
+  if (!input || location.protocol === 'file:') return;
+  const typing = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
+  const find = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f';
+  if ((find && e.target !== input) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+    e.preventDefault();
+    input.focus();
+    input.select();
+  }
+});
 
 // ---- Hints -----------------------------------------------------------------------------------
 // One small box, shown next to whatever carries a data-tip a moment after the pointer reaches it.

@@ -93,7 +93,7 @@ try:
 except ImportError:   # a Python built without it: Codex threads are then read from their files
     sqlite3 = None
 
-__version__ = "2.9.11"
+__version__ = "2.9.16"
 
 WINDOWS = sys.platform.startswith("win")
 MACOS = sys.platform == "darwin"
@@ -1934,6 +1934,277 @@ def short(text, limit=70):
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
+# --- chat search -------------------------------------------------------------
+# Finding sessions by what was said in them: what you wrote and what Claude answered (not tool
+# output, not helper agents' own chats), read from this computer's transcripts and kept in memory
+# only. Asked from another computer, the words and the answer travel through the shared folder.
+
+CHAT_SEARCH_MINUTES = 3        # a chat search asked from another computer is answered only while this fresh
+CHAT_WAIT_SECONDS = 180        # after this, a computer that has not answered is reported as not answering
+                               # (yet: the shared folder often takes a minute to carry a request there and back)
+CHAT_FILES_KEEP = 300          # seconds a search request or answer stays in the shared folder
+CHAT_RESULTS_MAX = 100
+CHAT_SNIPPET = 80              # characters of the chat shown before the first word found, about twice that after
+CHAT_TERMS_MAX = 12
+CHAT_SEARCH_SINCE = (2, 9, 13)  # the first TeamCamel that answers chat searches
+_chat_ids = {}                 # session id -> the internal ids its transcripts are named by (from collect)
+
+
+_STRING_CONTENT = re.compile(rb'"content"\s*:\s*"')
+_WORD = re.compile(r"\w+")
+
+
+def chat_texts(raw):
+    """(ms, "u" or "a", text, text in small letters) for a transcript line that is something you
+    wrote or Claude's answer; None for anything else. Runs of spaces and line breaks become one
+    space, so a phrase is found across a line break."""
+    if b'"user"' not in raw and b'"assistant"' not in raw:
+        return None
+    if b'"text"' not in raw and not _STRING_CONTENT.search(raw):
+        return None                  # tool calls and tool results only
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or d.get("type") not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
+        return None
+    text = " ".join(message_text(d).split())
+    if not text:
+        return None
+    return (record_ms(d), d["type"][0], text, text.lower())
+
+
+class ChatIndex:
+    """The chats on this computer, read once and then only what was added, every 20 seconds."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.files = {}          # transcript -> {"size": bytes read, "ino", "msgs": [(ms, who, text, low)], "words": set}
+        self.by_id = {}          # internal id -> transcript
+        self.vocab = set()       # every word in every chat here (for close spellings)
+        self.ready = False       # every transcript read at least once
+        self.done = self.total = 0
+
+    def update(self):
+        try:
+            paths = list(PROJECTS.glob("*/*.jsonl"))
+        except OSError:
+            paths = []
+        self.total = len(paths)
+        for n, path in enumerate(paths, 1):
+            if not self.ready:
+                self.done = n - 1
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            old = self.files.get(path)
+            if old and old["ino"] == st.st_ino and old["size"] == st.st_size:
+                continue
+            go_on = old and old["ino"] == st.st_ino and st.st_size > old["size"]
+            pos, msgs, words = (old["size"], list(old["msgs"]), set(old["words"])) if go_on else (0, [], set())
+            added = set()
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(pos)
+                    for raw in fh:
+                        if not raw.endswith(b"\n"):
+                            break        # still being written: read the rest next time
+                        pos += len(raw)
+                        r = chat_texts(raw)
+                        if r:
+                            msgs.append(r)
+                            added.update(_WORD.findall(r[3]))
+            except OSError:
+                continue
+            words |= added
+            with self.lock:
+                self.files[path] = {"size": pos, "ino": st.st_ino, "msgs": msgs, "words": words}
+                self.by_id[path.stem] = path
+                self.vocab |= added
+        gone = set(self.files) - set(paths)
+        if gone:
+            with self.lock:
+                for path in gone:
+                    del self.files[path]
+                self.by_id = {path.stem: path for path in self.files}
+        self.done = self.total
+        self.ready = True
+
+    def run(self):
+        while True:
+            try:
+                self.update()
+            except Exception as err:   # never stop reading over one bad file
+                print("teamcamel: chats not read: %r" % err, file=sys.stderr)
+                self.ready = True
+            time.sleep(20)
+
+    def messages(self, ids):
+        """The messages of these transcripts, and the words in them."""
+        with self.lock:
+            msgs, words = [], set()
+            for i in ids:
+                f = self.files.get(self.by_id.get(i))
+                if f:
+                    msgs += f["msgs"]
+                    words |= f["words"]
+            return msgs, words
+
+    def progress(self):
+        return [self.done, self.total]
+
+
+def typo_distance(a, b, most):
+    """Letters to add, drop or change to make a into b; most + 1 when it is more than most."""
+    if abs(len(a) - len(b)) > most:
+        return most + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur, low = [i], i
+        for j, cb in enumerate(b, 1):
+            v = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
+            cur.append(v)
+            low = min(low, v)
+        if low > most:
+            return most + 1
+        prev = cur
+    return prev[-1]
+
+
+def typos_allowed(term):
+    """How far a word may be from a search word and still be a close spelling of it: none for a
+    phrase, a number or a word of three letters or fewer; one letter for four; two from five on."""
+    if " " in term or any(c.isdigit() for c in term) or len(term) < 4 or not _WORD.fullmatch(term):
+        return 0
+    return 1 if len(term) == 4 else 2
+
+
+def close_spelling(term, word, most):
+    """How far word (or its start, for a word typed in part) is from term; None if too far, or if
+    the first letter differs: names are rarely mistyped there, and it keeps out unrelated words."""
+    if word[:1] != term[:1]:
+        return None
+    whole = typo_distance(term, word, most)
+    if whole <= most:
+        return whole
+    start = typo_distance(term, word[:len(term)], most)
+    return start + 0.5 if start <= most else None    # only its start is close: a little further
+
+
+def close_words(term, vocab):
+    """The words, among these, that are close spellings of term (and do not have it in them)."""
+    most = typos_allowed(term)
+    if not most:
+        return {}
+    out = {}
+    for w in vocab:
+        if w[:1] != term[:1] or term in w or len(w) < len(term) - most:
+            continue
+        d = close_spelling(term, w, most)
+        if d:
+            out[w] = d
+    return out
+
+
+def term_fit(term, low, words, close):
+    """How well term fits a text (low: in small letters; words: its words): 0 a whole word, 1 the
+    start of a word, 2 inside a word, 10 + letters off for a close spelling; None for no fit."""
+    if term in low:
+        if " " in term:
+            return 0 if re.search(r"(?<!\w)%s(?!\w)" % re.escape(term), low) else 1
+        if term in words:
+            return 0
+        return 1 if any(w.startswith(term) for w in words) else 2
+    near = [d for w, d in close.items() if w in words]
+    return 10 + min(near) if near else None
+
+
+def chat_fit(term, msgs, words, close):
+    """term_fit, for a chat: its messages and the words in them."""
+    if (" " not in term and term in words) or any(term in m[3] for m in msgs):
+        if " " in term:
+            whole = re.compile(r"(?<!\w)%s(?!\w)" % re.escape(term))
+            return 0 if any(whole.search(m[3]) for m in msgs) else 1
+        if term in words:
+            return 0
+        return 1 if any(w.startswith(term) for w in words) else 2
+    near = [d for w, d in close.items() if w in words]
+    return 10 + min(near) if near else None
+
+
+def chat_search(index, terms, sessions):
+    """The sessions that have every word, in their name, their workspace's or their chat, exactly
+    or as a close spelling, at least one of them in the chat; each with the place in the chat that
+    has the most of the words. Exact matches first, then the closest, then the newest."""
+    with index.lock:
+        vocab = list(index.vocab)
+    close = {w: close_words(w, vocab) for w in terms}
+    found = []
+    for s in sessions:
+        if s.get("app") == "codex" or not s.get("id"):
+            continue
+        msgs, words = index.messages(_chat_ids.get(s["id"]) or [s["id"]])
+        if not msgs:
+            continue
+        head = (" ".join(str(s.get("title") or "").split()) + "\n" + " ".join(str(s.get("ws") or "").split())).lower()
+        head_words = set(_WORD.findall(head))
+        fits, targets = [], []
+        for w in terms:
+            h = term_fit(w, head, head_words, close[w])
+            c = chat_fit(w, msgs, words, close[w])
+            if h is None and c is None:
+                break
+            if c is not None:
+                targets.append([w] if c < 10 else sorted(x for x in close[w] if x in words))
+            fits.append(min(x for x in (h, c) if x is not None))
+        else:
+            if not targets:
+                continue                # every word in the name only: the page finds that itself
+            hits = lambda m: sum(any(x in m[3] for x in tg) for tg in targets)
+            best = max(msgs, key=hits)
+            text, low = best[2], best[3]
+            at = min(low.find(x) for tg in targets for x in tg if x in low)
+            if len(low) != len(text):
+                at = min(at, max(0, len(text) - 1))   # a letter that changes length in small letters: near enough
+            a, b = max(0, at - CHAT_SNIPPET), min(len(text), at + 2 * CHAT_SNIPPET)
+            snippet = ("…" if a else "") + text[a:b] + ("…" if b < len(text) else "")
+            found.append({"id": s["id"], "since": s.get("since") or 0, "snippet": snippet,
+                          "who": "you" if best[1] == "u" else "Claude", "at": best[0],
+                          "places": sum(1 for m in msgs if hits(m)),
+                          "exact": all(f < 10 for f in fits), "score": sum(fits),
+                          "words": sorted({x for tg in targets for x in tg})[:20]})
+    found.sort(key=lambda x: (not x["exact"], x["score"], -x["since"]))
+    for x in found:
+        del x["since"]
+    return found[:CHAT_RESULTS_MAX], len(found)
+
+
+def chat_terms(value):
+    """The search words a page or another computer sent, checked; None if they are not that."""
+    if (not isinstance(value, list) or not 0 < len(value) <= CHAT_TERMS_MAX
+            or not all(isinstance(w, str) and 0 < len(w) <= 200 for w in value)):
+        return None
+    return [w.lower() for w in value]
+
+
+def search_request_path(src, dst):
+    """A chat search one computer asks of another: written only by the one asking."""
+    return STATE / ("teamcamel.search.%s.to.%s" % (_safe(src), _safe(dst)))
+
+
+def search_answer_path(src, dst):
+    """The answer to it: written only by the one answering."""
+    return STATE / ("teamcamel.found.%s.to.%s" % (_safe(src), _safe(dst)))
+
+
+def write_shared(path, data):
+    STATE.mkdir(exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
 # --- snapshot ----------------------------------------------------------------
 
 def classify(live, cli_id, last_activity, background=None):
@@ -1985,8 +2256,9 @@ def stop_request_path(src, dst):
 
 
 def collect():
-    global _last_registry
+    global _last_registry, _chat_ids
     registry = _last_registry = live_registry()
+    chat_ids = {}
     by_host = {e["hostSessionId"]: e for e in registry if e.get("hostSessionId")}
     by_cli = {e["sessionId"]: e for e in registry if e.get("sessionId")}
     sessions, matched = [], set()
@@ -2005,6 +2277,9 @@ def collect():
         if live:
             matched.add(live["pid"])
         cwd = d.get("originCwd") or d.get("cwd") or (live or {}).get("cwd")
+        # The transcripts this session's chat is in: its internal id now, and any it had before.
+        chat_ids[d["sessionId"]] = [x for x in [d.get("cliSessionId")] + list(d.get("priorCliSessionIds") or [])
+                                    if isinstance(x, str) and x]
         if d.get("isArchived"):
             # Archived in Claude: shown grey, never needing you; its transcript is not read.
             sessions.append({
@@ -2048,6 +2323,8 @@ def collect():
     for e in registry:
         if e["pid"] in matched:
             continue
+        if e.get("sessionId"):
+            chat_ids[e["sessionId"]] = [e["sessionId"]]
         state, detail, since, attention = classify(e, e.get("sessionId"), e.get("updatedAt"), background)
         sessions.append(with_folder(with_programs({
             "id": e.get("sessionId") or "pid-%d" % e["pid"],
@@ -2069,6 +2346,7 @@ def collect():
     save_folder_ids()
     tell_workspaces_apart(sessions)
     sessions.sort(key=lambda s: s["id"])
+    _chat_ids = chat_ids
     return sessions
 
 
@@ -2122,6 +2400,10 @@ class Node:
         self.others = {}
         self.fallback = COLLECT_EVERY
         self.stops = {}         # stop requests from other computers carried out here: {id: {"result", "words", "at"}}
+        self.index = ChatIndex()
+        self.jobs = {}          # chat searches this computer's page asked for: {id: {"terms", "at", "local", "others"}}
+        self.answering = {}     # search request file -> the id of the request being answered
+        self.search_stamps = {}
 
     def refresh_every(self):
         """Seconds between reads: this computer's own settings, else those for all computers,
@@ -2190,6 +2472,7 @@ class Node:
 
     def run(self, interval):
         self.fallback = interval
+        threading.Thread(target=self.index.run, daemon=True).start()
         while True:
             try:
                 self.tick()
@@ -2210,6 +2493,13 @@ class Node:
                         self.tick()
                     except Exception as err:
                         print("teamcamel: stop request not carried out: %r" % err, file=sys.stderr)
+                try:
+                    if self.search_requests_changed():
+                        self.answer_searches()     # another computer searches this one's chats
+                    if waited % 30 == 0:
+                        self.clean_search_files()
+                except Exception as err:
+                    print("teamcamel: chat search not answered: %r" % err, file=sys.stderr)
 
     def goodbye(self, why):
         """The last report before stopping: the sessions as last seen, and that it stopped."""
@@ -2294,6 +2584,127 @@ class Node:
                 done = True
         return done
 
+    # ---- chat search ----
+
+    def start_search(self, terms):
+        """Searches the chats here, and asks the other computers reporting to search theirs."""
+        now = now_ms()
+        for rid in [k for k, v in self.jobs.items() if now - v["at"] > 10 * 60000]:
+            del self.jobs[rid]
+        rid = os.urandom(6).hex()
+        job = {"terms": terms, "at": now, "local": None, "others": {}}
+        for path in sorted(STATE.glob("*.json")):
+            d = self.other_node(path)
+            if not d or d.get("node") == self.name:
+                continue
+            if d.get("stopped") or now - (d.get("generatedAt") or 0) > HEARTBEAT * 1000 * 2.4:
+                continue                  # not reporting: it could not answer
+            if (version_key(d.get("version")) or (0,)) < CHAT_SEARCH_SINCE:
+                job["others"][d["node"]] = "too old"
+                continue
+            try:
+                write_shared(search_request_path(self.name, d["node"]),
+                             {"from": self.name, "to": d["node"], "id": rid, "terms": terms, "at": now})
+                job["others"][d["node"]] = "asked"
+            except OSError:
+                job["others"][d["node"]] = "no answer"
+        self.jobs[rid] = job
+        threading.Thread(target=self._search_here, args=(rid,), daemon=True).start()
+        return rid
+
+    def _search_here(self, rid):
+        job = self.jobs.get(rid)
+        deadline = time.time() + 600
+        while not self.index.ready and time.time() < deadline:
+            time.sleep(0.3)
+        with self.lock:
+            sessions = list(self.snapshot["sessions"])
+        results, total = chat_search(self.index, job["terms"], sessions)
+        job["local"] = {"state": "done", "results": results, "total": total}
+
+    def search_status(self, rid):
+        job = self.jobs.get(rid)
+        if not job:
+            return None
+        nodes = {self.name: job["local"] or {"state": "searching" if self.index.ready else "reading",
+                                             "progress": self.index.progress()}}
+        late = now_ms() - job["at"] > CHAT_WAIT_SECONDS * 1000
+        for name, how in job["others"].items():
+            if how != "asked":
+                nodes[name] = {"state": how}
+                continue
+            try:
+                d = read_json(search_answer_path(name, self.name))
+            except (OSError, ValueError):
+                d = None
+            seen = job.setdefault("seen", {})
+            if isinstance(d, dict) and d.get("id") == rid and d.get("state") == "done":
+                seen[name] = {"state": "done", "results": d.get("results") or [], "total": d.get("total") or 0}
+            elif isinstance(d, dict) and d.get("id") == rid and (seen.get(name) or {}).get("state") != "done":
+                seen[name] = {"state": "reading", "progress": d.get("progress")}   # it is at work: wait
+            # The answer file can be caught half-synced, or not yet replaced: what was last seen stands.
+            nodes[name] = seen.get(name) or {"state": "no answer" if late else "waiting"}
+        return {"id": rid, "nodes": nodes}
+
+    def search_requests_changed(self):
+        seen = {}
+        for path in STATE.glob("teamcamel.search.*.to.%s" % _safe(self.name)):
+            try:
+                seen[path.name] = path.stat().st_mtime_ns
+            except OSError:
+                pass
+        changed = seen != self.search_stamps
+        self.search_stamps = seen
+        return changed and bool(seen)
+
+    def answer_searches(self):
+        now = now_ms()
+        for path in STATE.glob("teamcamel.search.*.to.%s" % _safe(self.name)):
+            try:
+                d = read_json(path)
+            except (OSError, ValueError):
+                continue
+            if (not isinstance(d, dict) or d.get("to") != self.name or d.get("from") in (None, self.name)
+                    or not isinstance(d.get("from"), str) or not isinstance(d.get("id"), str)
+                    or type(d.get("at")) is not int or now - d["at"] > CHAT_SEARCH_MINUTES * 60000):
+                continue
+            terms = chat_terms(d.get("terms"))
+            if terms is None or self.answering.get(path.name) == d["id"]:
+                continue
+            self.answering[path.name] = d["id"]
+            threading.Thread(target=self._answer, args=(path.name, d, terms), daemon=True).start()
+
+    def _answer(self, name, d, terms):
+        out = search_answer_path(self.name, d["from"])
+        head = {"from": self.name, "to": d["from"], "id": d["id"]}
+        current = lambda: self.answering.get(name) == d["id"]    # a newer search replaces this one
+        try:
+            told = 0
+            deadline = time.time() + CHAT_SEARCH_MINUTES * 60
+            while not self.index.ready and current() and time.time() < deadline:
+                if time.time() - told >= 5:
+                    write_shared(out, dict(head, state="reading", progress=self.index.progress(), at=now_ms()))
+                    told = time.time()
+                time.sleep(0.5)
+            with self.lock:
+                sessions = list(self.snapshot["sessions"])
+            results, total = chat_search(self.index, terms, sessions)
+            if current():
+                write_shared(out, dict(head, state="done", results=results, total=total, at=now_ms()))
+        except OSError as err:
+            print("teamcamel: chat search answer not written: %s" % err, file=sys.stderr)
+
+    def clean_search_files(self):
+        """This computer's own search requests and answers leave the shared folder after five minutes."""
+        mine = _safe(self.name)
+        for pattern in ("teamcamel.search.%s.to.*" % mine, "teamcamel.found.%s.to.*" % mine):
+            for path in STATE.glob(pattern):
+                try:
+                    if time.time() - path.stat().st_mtime > CHAT_FILES_KEEP:
+                        path.unlink()
+                except OSError:
+                    pass
+
     def other_node(self, path):
         """Another node's snapshot; a file caught mid-sync keeps its last good copy."""
         cached = self.others.get(path)
@@ -2323,6 +2734,7 @@ class Node:
                 "settingsScopes": True, "settings": shared_settings(), "mySettings": own_settings(self.name),
                 "handled": handled_marks(),
                 "canStop": not WINDOWS,       # this TeamCamel can stop programs (2.9.4)
+                "chatSearch": True,           # and search the chats (2.9.13)
                 "nodes": [mine] + others}
 
 
@@ -2408,7 +2820,7 @@ def make_handler(node):
             if (host not in ("127.0.0.1", "localhost") or (origin is not None and origin not in local)
                     or self.headers.get("X-TeamCamel") != "1"):
                 return self.reply(403, "text/plain", b"local page only")
-            if self.path.split("?")[0] not in ("/api/settings", "/api/handled", "/api/stop"):
+            if self.path.split("?")[0] not in ("/api/settings", "/api/handled", "/api/stop", "/api/chatsearch"):
                 return self.reply(404, "text/plain", b"not found")
             try:
                 size = int(self.headers.get("Content-Length") or 0)
@@ -2416,6 +2828,26 @@ def make_handler(node):
                 size = -1
             if not 0 < size <= SETTINGS_MAX:
                 return self.reply(413, "text/plain", b"too large")
+            if self.path.split("?")[0] == "/api/chatsearch":
+                # {"terms": [...]} starts a search of the chats here and on the other computers;
+                # {"id": ...} asks how that search goes. Chat text never leaves this page's computer
+                # except as the few words around a match, through the shared folder.
+                try:
+                    body = json.loads(self.rfile.read(size))
+                    if not isinstance(body, dict):
+                        raise ValueError("not a search")
+                    if "id" in body:
+                        status = node.search_status(str(body["id"]))
+                        if status is None:
+                            return self.reply(404, "text/plain", b"no such search")
+                    else:
+                        terms = chat_terms(body.get("terms"))
+                        if terms is None:
+                            raise ValueError("not a search")
+                        status = node.search_status(node.start_search(terms))
+                except (ValueError, AttributeError):
+                    return self.reply(400, "text/plain", b"not a search")
+                return self.reply(200, "application/json", json.dumps(status).encode())
             if self.path.split("?")[0] == "/api/stop":
                 # {"node", "pid", "since", "force"}: one of the programs the page shows as a session's work
                 try:

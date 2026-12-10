@@ -1532,6 +1532,106 @@ try:
     ok(isinstance(snap.get("programs"), list), "the report lists what programs sessions started are doing")
     ok(snap["version"] == tc.__version__ and snap["os"] == tc.os_label() and snap["schema"] == 1,
        "snapshot carries version and system: %s, %s" % (snap["version"], snap["os"]))
+
+    print("search")
+    ok("position: sticky" in html and "function makeSearch" in html and "function searchTerms" in html
+       and "found >= 0) shown.push(...rest.splice(found, 1))" in html,
+       "the top line stays put; the search box finds any session and shows it even when folded away")
+    ok("'/api/chatsearch'" in html and "function chatNote" in html and "setTimeout(() => askChat(job, { terms }), 600)" in html,
+       "the page searches the chats once typing pauses, and says how each computer's search goes")
+    tc.PROJECTS = tmp / "chats" / "projects"
+    (tc.PROJECTS / "-demo").mkdir(parents=True)
+    chat_file = tc.PROJECTS / "-demo" / "abc.jsonl"
+    rec = lambda kind, content, **more: json.dumps(dict({"type": kind, "isSidechain": False, "timestamp": "2026-12-09T10:00:00.000Z",
+                                                          "message": {"role": kind, "content": content}}, **more))
+    chat_file.write_text("\n".join([
+        rec("user", "Find the Zebra Corp invoice, please."),
+        rec("assistant", [{"type": "text", "text": "The quokka line is billed twice."}, {"type": "tool_use", "name": "Read", "input": {}}]),
+        rec("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "zebra zebra quokka (file contents)"}]),
+        rec("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "grep quokka"}}]),
+        rec("user", "a helper agent's own chat: quokka", isSidechain=True),
+        rec("user", "<system note> quokka", isMeta=True),
+    ]) + "\n" + rec("assistant", [{"type": "text", "text": "Half written: walrus"}]), encoding="utf-8")
+    index = tc.ChatIndex()
+    index.update()
+    msgs, words = index.messages(["abc"])
+    ok(index.ready and [m[1] for m in msgs] == ["u", "a"] and msgs[1][2] == "The quokka line is billed twice.",
+       "a chat is read for what you wrote and Claude's answers only: not tool calls or output, helper agents, notes, nor a half-written line")
+    ok({"quokka", "zebra", "corp"} <= words and "walrus" not in words, "the words of a chat are kept, for close spellings")
+    with open(chat_file, "a", encoding="utf-8") as fh:
+        fh.write("\n" + rec("user", "And the walrus?") + "\n")
+    index.update()
+    ok([m[2] for m in index.messages(["abc"])[0]][2:] == ["Half written: walrus", "And the walrus?"],
+       "what is added to a chat later is read on the next look, from where the last one stopped")
+    tc._chat_ids = {"local_1": ["abc"]}
+    sessions = [{"id": "local_1", "title": "Vendor invoice", "ws": "demo", "since": 5},
+                {"id": "local_2", "title": "Quokka notes", "ws": "demo", "since": 9}]
+    found, total = tc.chat_search(index, ["invoice", "zebra corp"], sessions)
+    ok([x["id"] for x in found] == ["local_1"] and total == 1 and "Zebra Corp" in found[0]["snippet"] and found[0]["who"] == "you",
+       "a session matches with some words in its name and the rest (a phrase) in its chat; the place in the chat comes with it")
+    found, _ = tc.chat_search(index, ["quokka"], sessions)
+    ok([x["id"] for x in found] == ["local_1"] and found[0]["who"] == "Claude",
+       "a word only in another session's name is the page's to find; the chat search lists chats")
+    ok(tc.chat_search(index, ["vendor"], sessions)[0] == [] and tc.chat_search(index, ["zebra", "elephant"], sessions)[0] == [],
+       "a word in no chat, or one word missing everywhere: no match")
+    found, _ = tc.chat_search(index, ["zebre"], sessions)
+    ok([x["id"] for x in found] == ["local_1"] and not found[0]["exact"] and found[0]["words"] == ["zebra"]
+       and "Zebra" in found[0]["snippet"], "a close spelling (one letter off) is found, marked as not exact, with the word it found")
+    ok(tc.chat_search(index, ["xebra"], sessions)[0] == [], "a close spelling must start with the same letter")
+    ok(set(tc.close_words("katrine", ["katherine", "kathrine", "kitchen", "marine", "katrinesen"])) == {"katherine", "kathrine"},
+       "Katrine finds Katherine and Kathrine, not kitchen or marine; a word containing it is an exact match, not a close one")
+    ok(tc.typos_allowed("kat") == 0 and tc.typos_allowed("kate") == 1 and tc.typos_allowed("katie") == 2
+       and tc.typos_allowed("2026") == 0 and tc.typos_allowed("quarterly report") == 0,
+       "close spellings: none under four letters, for numbers or phrases; one letter for four, two from five")
+    with open(chat_file, "a", encoding="utf-8") as fh:
+        fh.write(rec("assistant", [{"type": "text", "text": "The Zebra\n  Corp ledger"}]) + "\n")
+    index.update()
+    found, _ = tc.chat_search(index, ["zebra corp"], sessions)
+    ok(found and found[0]["exact"] and found[0]["score"] == 0, "a phrase is found across a line break, as whole words")
+    (tc.PROJECTS / "-demo" / "def.jsonl").write_text(rec("user", "The zebras were billed.") + "\n", encoding="utf-8")
+    (tc.PROJECTS / "-demo" / "ghi.jsonl").write_text(rec("user", "A zebre, mistyped.") + "\n", encoding="utf-8")
+    index.update()
+    more = [{"id": "local_3", "title": "Notes", "ws": "demo", "since": 9}, {"id": "local_4", "title": "Notes", "ws": "demo", "since": 20}]
+    tc._chat_ids.update({"local_3": ["def"], "local_4": ["ghi"]})
+    found, _ = tc.chat_search(index, ["zebra"], sessions + more)
+    ok([x["id"] for x in found] == ["local_1", "local_3", "local_4"],
+       "exact before close; a whole word before part of one; only then the newest")
+    ok(tc.chat_terms(["Zebra"]) == ["zebra"] and tc.chat_terms("zebra") is None and tc.chat_terms([]) is None
+       and tc.chat_terms(["x"] * (tc.CHAT_TERMS_MAX + 1)) is None and tc.chat_terms([3]) is None,
+       "search words from a page or another computer are checked")
+
+    asker = node
+    asker.index = index
+    answerer = tc.Node()
+    answerer.name, answerer.index = "office-mac", index
+    answerer.snapshot = dict(answerer.snapshot, sessions=sessions)
+    tc._chat_ids = {"local_1": ["abc"]}           # a new Node read this computer's own sessions: the made-up ones again
+    fresh = tc.now_ms()
+    write(tc.STATE / "office-mac.json", dict(good, node="office-mac", os="macOS", version=tc.__version__, generatedAt=fresh))
+    write(tc.STATE / "office-pc.json", dict(good, version="2.9.12", generatedAt=fresh))
+    rid = asker.start_search(["quokka"])
+    ok((tc.STATE / ("teamcamel.search.%s.to.office-mac" % tc._safe(asker.name))).exists()
+       and not list(tc.STATE.glob("teamcamel.search.*.to.office-pc")),
+       "a search is asked of the other computers through the shared folder, not of one with an older TeamCamel")
+    ok(answerer.search_requests_changed(), "the other computer notices the request")
+    answer = tc.search_answer_path("office-mac", asker.name)
+    write(answer, {"from": "office-mac", "to": asker.name, "id": rid, "state": "reading", "progress": [3, 10], "at": fresh})
+    ok(asker.search_status(rid)["nodes"]["office-mac"]["state"] == "reading", "the other computer says it is reading its chats")
+    answer.write_text('{"from": "office-mac", "to": "', encoding="utf-8")
+    ok(asker.search_status(rid)["nodes"]["office-mac"] == {"state": "reading", "progress": [3, 10]},
+       "its answer file caught half-synced: still reading, not back to waiting")
+    answerer.answer_searches()
+    for _ in range(50):
+        st = asker.search_status(rid)
+        if st["nodes"]["office-mac"]["state"] == "done":
+            break
+        time.sleep(0.1)
+    ok([x["id"] for x in st["nodes"]["office-mac"].get("results", [])] == ["local_1"] and st["nodes"]["office-pc"]["state"] == "too old",
+       "its answer comes back through the shared folder; the computer with an older TeamCamel is named as such")
+    os.utime(answer, (time.time() - tc.CHAT_FILES_KEEP - 5,) * 2)
+    answerer.clean_search_files()
+    ok(not answer.exists() and (tc.STATE / ("teamcamel.search.%s.to.office-mac" % tc._safe(asker.name))).exists(),
+       "each computer clears only its own search files from the shared folder, after five minutes")
 finally:
     restore()
     for p in sleepers:

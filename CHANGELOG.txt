@@ -4,6 +4,104 @@ TeamCamel change log
 Newest version first.
 
 
+Version 2.9.16 - 2026-12-10
+---------------------------
+
+Changed
+- The search list is grouped by where the match is: in session or workspace
+  names on this computer first, then in names on each other computer, then
+  in the chats, every computer's together. Each group lists the closest fit
+  first (exact before a close spelling, a whole word before part of one,
+  one letter off before two), then the newest.
+- In the search list, "on <computer>" is a little bolder, so it is easy to
+  see which computer a session is on.
+
+Fixed
+- While another computer read its chats for a search, its status line could
+  flick from "reading its chats" back to "waiting" when its answer file was
+  caught mid-sync. What was last seen now stands until a newer answer.
+
+
+Version 2.9.15 - 2026-12-10
+---------------------------
+
+New
+- Search finds close spellings too: a word one letter off (four-letter words)
+  or two letters off (five letters or more), starting with the same letter,
+  so "Kathrine" or "Katrine" finds "Katherine". This works in session names,
+  workspace names and the chats. Not for phrases in quotes, numbers, or words
+  of three letters or fewer, which are found only as typed.
+- The list is ranked and grouped: exact matches in session or workspace names
+  first, then exact matches in the chats, then close spellings, the closest
+  first (one letter off before two; a whole word before a word whose start is
+  close; names before chats when as close). Within the exact groups a whole
+  word comes before the start of a word, before a word inside another. Then
+  the newest.
+- A phrase in quotes is now found in a chat even where a line break falls
+  between its words.
+
+Fixed
+- Choosing in the search list with the arrow keys while the mouse pointer
+  rested over the list: when the list scrolled, the session that slid under
+  the pointer was chosen instead. Only moving the mouse now chooses by hover.
+
+
+Version 2.9.14 - 2026-12-10
+---------------------------
+
+Fixed
+- Chat search: another computer's answer travels through the shared folder,
+  which often takes a minute there and back (and longer the first time, while
+  that computer reads its chats). The page now waits up to three minutes
+  before calling a computer not answering, keeps listening for five, and says
+  that it is waiting for that computer's chats. In 2.9.13 it gave up after
+  90 seconds and missed answers that came later.
+
+
+Version 2.9.13 - 2026-12-10
+---------------------------
+
+New
+- The search box also searches inside the chats: what you wrote and what
+  Claude answered, in every Claude session on every computer, at any age
+  (not tool output, and not helper agents' own chats). Session names match
+  at once, as before; once you stop typing for a moment, each computer
+  searches its own chats and the matches join the list, each with the words
+  around the place found ("You: ..." or "Claude: ...") and how many places
+  in that chat have them. A session matches when every word is somewhere in
+  its name, its workspace's name or its chat. Below the list, a line says
+  how the search goes on each computer: searched, still reading its chats
+  for the first time, not answering, or running an older TeamCamel (whose
+  chats are then not searched).
+- Each computer reads its chats when TeamCamel starts (a few seconds; longer
+  the first time on a computer with many sessions), then only what was added,
+  every 20 seconds. The chat text stays in memory on that computer; nothing
+  is written to disk for it. A search asked from another computer travels
+  through the shared folder, and so does the answer: the session ids and the
+  few words around each match, nothing else. Each computer removes its own
+  search files from the shared folder after five minutes.
+- Codex sessions are found by name only, as before.
+
+Version 2.9.12 - 2026-12-07
+---------------------------
+
+New
+- A search box at the top of the page finds any session on any computer, of
+  any age, folded away under ". . ." or not, by words or parts of words of
+  its name or of its workspace's name. Capitals do not matter. Words are
+  split at spaces, commas, semicolons and the like; words in quotes ("quarterly
+  report") are looked for as one phrase. A session must have every word. The
+  matches drop down below the box, newest first, each with its workspace,
+  computer and status; pick one (click it, or the arrow keys and Return) and
+  it shows under its workspace, outlined, and the page scrolls to it. It
+  stays shown until you pick another or clear the box (the x, or Escape
+  twice). Ctrl+F or Cmd+F, or /, puts you in the box; pressed again there,
+  the browser's own find opens. The browser's find could not reach folded
+  sessions: a session still open in Claude could sit behind the newest
+  daily scheduled run in its workspace.
+- The top line (the gear, the search box and the colors legend) now stays at
+  the top of the window while the page scrolls.
+
 Version 2.9.11 - 2026-11-15
 ---------------------------
 

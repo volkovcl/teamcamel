@@ -22,6 +22,17 @@ carries a small "Claude" or "Codex" label.
   <img src="docs/stopping.png" width="460" alt="The box that asks before stopping a program that may be stuck">
 - The count of sessions needing you is next to each computer's name and at the front of the browser tab's title.
 - Click a session's name to open it in Claude or in the Codex app.
+- The search box at the top finds any session on any computer, of any age, folded away or not, by words or parts
+  of words of its name, its workspace's, or its chat: what you wrote and what Claude answered. Capitals do not
+  matter; words in quotes are one phrase. Close spellings are found too: one letter off for a four-letter word,
+  two from five letters on, same first letter ("Kathrine" finds "Katherine"); not for phrases, numbers or short words.
+  The list shows matches in names on this computer first, then in names on each other computer, then in the
+  chats of every computer together; in each group the closest fit first, then the newest. Chat matches show the
+  words around the place found. Pick one and it shows under its workspace, and the page scrolls to it. Ctrl+F or
+  Cmd+F, or /, goes to the box. Each computer searches its own chats, kept in memory only; another computer's
+  search and its answer (the words around each match) pass through the shared folder and are removed after five
+  minutes. The top line, with the gear, the search box and the legend, stays put while the page scrolls.<br>
+  <img src="docs/search.png" width="560" alt="The search list for a word typed with a typo: matches in names on this computer, on another computer, and in the chats">
 - Sessions are grouped by the folder they work in ("ws" and the folder's name). Two folders with the same name, say
   two projects each kept in a folder called `workspace`, stay apart: each label then also names the folder it sits
   in.

@@ -105,6 +105,15 @@ READING THE PAGE
   "Claude" or "Codex" label.
 - Click a session's name to open that session in its app. This works for
   sessions on the computer you are at.
+- The search box at the top (Ctrl+F or Cmd+F, or /) finds any session on
+  any computer, of any age, by words or parts of words of its name, its
+  workspace's, or its chat: what you wrote and what Claude answered.
+  Capitals do not matter; words in quotes are one phrase. Close spellings
+  are found too ("Kathrine" finds "Katherine"). Names on this computer come first,
+  then names on the other computers, then the chats; the closest first.
+  Pick one and the page shows it and scrolls to it. Each computer searches
+  its own chats; another computer's answer comes through the shared folder,
+  often within a minute, and is removed after five minutes.
 - The page refreshes itself every 15 seconds; the settings can change that.
 - Grey sessions never count as needing you: sessions archived in Claude or
   Codex, sessions whose folder was deleted, and sessions you marked
