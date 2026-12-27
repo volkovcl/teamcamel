@@ -4,6 +4,16 @@ TeamCamel change log
 Newest version first.
 
 
+Version 2.9.17 - 2026-12-14
+---------------------------
+
+Fixed
+- Ctrl+F and Cmd+F open the browser's own search of the page again. They
+  used to jump to TeamCamel's search box instead, so the browser's search
+  could not be reached once a session had been picked. The / key still goes
+  to TeamCamel's search box.
+
+
 Version 2.9.16 - 2026-12-10
 ---------------------------
 

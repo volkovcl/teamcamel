@@ -93,7 +93,7 @@ try:
 except ImportError:   # a Python built without it: Codex threads are then read from their files
     sqlite3 = None
 
-__version__ = "2.9.16"
+__version__ = "2.9.17"
 
 WINDOWS = sys.platform.startswith("win")
 MACOS = sys.platform == "darwin"

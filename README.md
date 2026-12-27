@@ -28,8 +28,8 @@ carries a small "Claude" or "Codex" label.
   two from five letters on, same first letter ("Kathrine" finds "Katherine"); not for phrases, numbers or short words.
   The list shows matches in names on this computer first, then in names on each other computer, then in the
   chats of every computer together; in each group the closest fit first, then the newest. Chat matches show the
-  words around the place found. Pick one and it shows under its workspace, and the page scrolls to it. Ctrl+F or
-  Cmd+F, or /, goes to the box. Each computer searches its own chats, kept in memory only; another computer's
+  words around the place found. Pick one and it shows under its workspace, and the page scrolls to it. The / key
+  goes to the box. Each computer searches its own chats, kept in memory only; another computer's
   search and its answer (the words around each match) pass through the shared folder and are removed after five
   minutes. The top line, with the gear, the search box and the legend, stays put while the page scrolls.<br>
   <img src="docs/search.png" width="560" alt="The search list for a word typed with a typo: matches in names on this computer, on another computer, and in the chats">

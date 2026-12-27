@@ -1389,7 +1389,7 @@ function makeSearch() {
   box.append(input, clear, list);
   tip(input, 'Any session on any computer, of any age: words or parts of words of its name, its workspace, ' +
              'or what you or Claude wrote in it. Capitals do not matter; words in quotes are one phrase. ' +
-             'Ctrl+F or ⌘F, or /, comes here.');
+             'Press / to come here. Ctrl+F or ⌘F is the browser’s own search of the page.');
 
   input.addEventListener('input', () => { clear.hidden = !input.value; showHits(); });
   input.addEventListener('focus', () => { if (input.value) showHits(); });
@@ -1580,13 +1580,12 @@ function pick(h) {
   setTimeout(() => node.classList.remove('flash'), 1800);
 }
 
-// Ctrl+F or Cmd+F, or /, goes to the search box; pressed again there, the browser's own find opens.
+// / goes to the search box. Ctrl+F and Cmd+F are left alone: they open the browser's own find.
 document.addEventListener('keydown', e => {
   const input = document.getElementById('find');
   if (!input || location.protocol === 'file:') return;
   const typing = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
-  const find = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f';
-  if ((find && e.target !== input) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+  if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     input.focus();
     input.select();

@@ -105,7 +105,7 @@ READING THE PAGE
   "Claude" or "Codex" label.
 - Click a session's name to open that session in its app. This works for
   sessions on the computer you are at.
-- The search box at the top (Ctrl+F or Cmd+F, or /) finds any session on
+- The search box at the top (press / to go to it) finds any session on
   any computer, of any age, by words or parts of words of its name, its
   workspace's, or its chat: what you wrote and what Claude answered.
   Capitals do not matter; words in quotes are one phrase. Close spellings
