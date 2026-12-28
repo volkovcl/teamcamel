@@ -46,6 +46,7 @@ REPOSITORY = [
     "README.md", "LICENSE.txt", "CHANGELOG.txt", ".gitignore",
     "teamcamel.py", "precheck.sh", "precheck.bat", "web/index.html",
     "docs/banner.svg", "docs/screenshot.png", "docs/settings.png", "docs/stopping.png", "docs/search.png",
+    "docs/usage.gif", "docs/install.gif",
     "logo/teamcamel-logo.svg", "logo/camel-m.svg", "logo/build_logo.py", "logo/outline.swift",
     "tests/test_teamcamel.py", "tests/linux_fixture.py", "tests/linux_e2e.sh",
     "packaging/make_package.py", "packaging/make_screenshot.py",
@@ -195,7 +196,7 @@ def write_repository(folder):
     written = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
     if written != sorted(REPOSITORY):
         problems.append("unexpected files in the repository folder: %s" % sorted(set(written) ^ set(REPOSITORY)))
-    texts = [(folder / n).read_bytes() for n in written if not n.endswith(".png")]
+    texts = [(folder / n).read_bytes() for n in written if not n.endswith((".png", ".gif"))]
     found = leaks(texts)
     if found:
         problems.append("private text in the repository folder: %s" % found[:5])

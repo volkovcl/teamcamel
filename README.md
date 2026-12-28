@@ -2,7 +2,14 @@
 
 **One web page that shows which of your Claude Code and Codex sessions need you, on all your computers.**
 
-![The TeamCamel page](docs/screenshot.png)
+![TeamCamel in use: a session turns red when it needs you, and a search finds an old chat on another computer](docs/usage.gif)
+
+**Light:** under 1% of one processor core, a download of about 100 KB, no account, no tokens used. Free.<br>
+<sub>Measured over three days on an Apple M2 Mac with 1,540 chats; it used about 170 MB of memory there.</sub>
+
+**Installing takes four steps** ([details](#install)):
+
+<img src="docs/install.gif" width="640" alt="Installing TeamCamel: download, check, install, open the page">
 
 When you run many [Claude Code](https://claude.com/product/claude-code) sessions in many folders, it is easy to
 miss the one that has been waiting for your answer. TeamCamel puts them all on one page and sorts them so that
@@ -89,6 +96,8 @@ folder ready to copy, and tells you when TeamCamel is running. `README.txt` in t
 detail.
 
 ## Several computers
+
+![The TeamCamel page with three computers side by side](docs/screenshot.png)
 
 Keep the `TeamCamel` folder inside a folder that syncs between your computers (Dropbox, OneDrive, iCloud Drive)
 and do step 3 on each. Every computer's page then shows all of them. The computers never talk to each other
